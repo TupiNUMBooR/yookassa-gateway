@@ -156,7 +156,7 @@ func (s *service) poll(ctx context.Context) error {
 			continue
 		}
 		multiplier = 1
-		log.Debug("Payment status: key=%s status=%s", r.Key, p.Status)
+		log.Debug("Payment polled: key=%s status=%s", r.Key, p.Status)
 		if err = s.store.savePayment(ctx, r, raw, p, now); err != nil {
 			return err
 		}
