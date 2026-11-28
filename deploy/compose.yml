@@ -1,0 +1,9 @@
+# compose.yml
+services:
+  yookassa-gateway:
+    image: ghcr.io/tupinumboor/yookassa-gateway:latest
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - ./data:/data
