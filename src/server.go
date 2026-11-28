@@ -1,3 +1,4 @@
+// server.go
 package main
 
 import (
@@ -11,7 +12,6 @@ import (
 const maxRequestBytes = 64 << 10
 
 type creationResponse struct {
-	ID         string `json:"id"`
 	PaymentID  string `json:"payment_id,omitempty"`
 	PaymentURL string `json:"payment_url,omitempty"`
 	Status     string `json:"status"`
@@ -56,10 +56,25 @@ func (s *service) createPayment(w http.ResponseWriter, h *http.Request) {
 		return
 	}
 	if !claim {
+		if r.Status == creating {
+			r, err = s.store.waitCreation(ctx, r)
+			if errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+				writeError(w, 504, "payment creation timeout")
+				return
+			}
+			if err != nil {
+				logf("[ERROR] Wait creation: %v", err)
+				writeError(w, 500, "storage error")
+				return
+			}
+		}
 		switch r.Status {
 		case creating:
-			w.Header().Set("Retry-After", "2")
-			writeJSON(w, 202, creationResponse{ID: r.ID, Status: creating})
+			code := r.ErrorCode
+			if code < 500 {
+				code = 502
+			}
+			writeError(w, code, "payment creation failed; retry with the same key")
 		case failed:
 			code := r.ErrorCode
 			if code < 400 {
@@ -71,11 +86,11 @@ func (s *service) createPayment(w http.ResponseWriter, h *http.Request) {
 		default:
 			var p paymentInfo
 			if err = json.Unmarshal(r.Payment, &p); err != nil {
-				logf("[ERROR] Read payment: id=%s: %v", r.ID, err)
+				logf("[ERROR] Read payment: key=%s: %v", r.Key, err)
 				writeError(w, 500, "storage error")
 				return
 			}
-			writeJSON(w, 200, creationResponse{r.ID, p.ID, p.Confirmation.URL, p.Status})
+			writeJSON(w, 200, creationResponse{p.ID, p.Confirmation.URL, p.Status})
 		}
 		return
 	}
@@ -92,13 +107,13 @@ func (s *service) createPayment(w http.ResponseWriter, h *http.Request) {
 	}
 	if err != nil {
 		code, permanent := creationError(err)
-		logf("[ERROR] Creation failed: id=%s: %v", r.ID, err)
+		logf("[ERROR] Creation failed: key=%s: %v", r.Key, err)
 		if saveErr := s.store.creationFailure(ctx, r, code, permanent, time.Now()); saveErr != nil {
-			logf("[ERROR] Save creation failure: id=%s: %v", r.ID, saveErr)
+			logf("[ERROR] Save creation failure: key=%s: %v", r.Key, saveErr)
 			writeError(w, 500, "storage error")
 			return
 		}
-		body := map[string]any{"id": r.ID, "error": http.StatusText(code)}
+		body := map[string]any{"error": http.StatusText(code)}
 		var upstream *upstreamError
 		if errors.As(err, &upstream) && upstream.Status != 0 {
 			body["upstream_status"] = upstream.Status
@@ -107,14 +122,14 @@ func (s *service) createPayment(w http.ResponseWriter, h *http.Request) {
 		return
 	}
 	if err = s.store.savePayment(ctx, r, response, p, time.Now()); err != nil {
-		logf("[ERROR] Save payment: id=%s: %v", r.ID, err)
+		logf("[ERROR] Save payment: key=%s: %v", r.Key, err)
 		writeError(w, 500, "storage error")
 		return
 	}
-	logf("Payment created: id=%s amount=%s %s", r.ID, req.Amount, req.Currency)
+	logf("Payment created: key=%s amount=%s %s", r.Key, req.Amount, req.Currency)
 	if terminal(p) {
-		logPaymentStatus(r.ID, p)
+		logPaymentStatus(r.Key, p)
 	}
 	s.wakeWorkers()
-	writeJSON(w, 201, creationResponse{r.ID, p.ID, p.Confirmation.URL, p.Status})
+	writeJSON(w, 201, creationResponse{p.ID, p.Confirmation.URL, p.Status})
 }

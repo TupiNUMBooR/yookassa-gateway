@@ -1,7 +1,9 @@
+// storage_test.go
 package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -108,11 +110,44 @@ func TestUncertainCreation(t *testing.T) {
 		t.Fatal(err)
 	}
 	r2, claim, err := s.reserve(ctx, "key", raw, now.Add(time.Second))
-	if err != nil || !claim || r2.ID != r.ID {
+	if err != nil || !claim || r2.Key != r.Key {
 		t.Fatal("retry did not reuse record", err)
 	}
 	r2, claim, err = s.reserve(ctx, "key", raw, now.Add(24*time.Hour))
 	if err != nil || claim || r2.Status != unresolved {
 		t.Fatal("unsafe retry", err)
+	}
+}
+
+func TestLegacySchemaMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db.sqlite")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := strings.Replace(schema, "idempotency_key TEXT NOT NULL PRIMARY KEY,", "id TEXT PRIMARY KEY, idempotency_key TEXT NOT NULL UNIQUE,", 1)
+	if _, err = db.Exec(legacy); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`INSERT INTO payments(id,idempotency_key,request,payment,status,next_attempt_at,created_at,updated_at) VALUES(?,?,?,?, 'polling', 3,1,2)`, "old-id", "key", sampleRequest, samplePayment); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := openStorage(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.db.Close()
+	r, err := s.next(context.Background(), polling)
+	if err != nil || r.Key != "key" || string(r.Payment) != samplePayment {
+		t.Fatalf("migration: %+v %v", r, err)
+	}
+	var count int
+	if err = s.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='index' AND name IN ('idx_polling','idx_delivering','idx_creating')`).Scan(&count); err != nil || count != 3 {
+		t.Fatalf("indexes: %d %v", count, err)
 	}
 }

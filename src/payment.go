@@ -1,11 +1,10 @@
+// payment.go
 package main
 
 import (
 	"bytes"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/url"
 	"regexp"
@@ -38,7 +37,6 @@ type paymentRequest struct {
 }
 
 type record struct {
-	ID            string
 	Key           string
 	Request       json.RawMessage
 	Payment       json.RawMessage
@@ -81,9 +79,6 @@ func decodeRequest(r io.Reader) (paymentRequest, []byte, error) {
 	if p.Currency == "" {
 		p.Currency = "RUB"
 	}
-	if p.Currency != "RUB" {
-		return p, nil, errors.New("currency must be RUB")
-	}
 	if strings.TrimSpace(p.Description) == "" || utf8.RuneCountInString(p.Description) > 128 {
 		return p, nil, errors.New("description must contain 1 to 128 characters")
 	}
@@ -110,16 +105,6 @@ func decodeRequest(r io.Reader) (paymentRequest, []byte, error) {
 func validURL(s string, httpsOnly bool) bool {
 	u, err := url.Parse(s)
 	return err == nil && u.Hostname() != "" && u.User == nil && (u.Scheme == "https" || (!httpsOnly && u.Scheme == "http")) && !strings.ContainsAny(s, "\r\n\t ")
-}
-
-func newID() (string, error) {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	b[6] = (b[6] & 0x0f) | 0x40
-	b[8] = (b[8] & 0x3f) | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:]), nil
 }
 
 func validatePayment(raw []byte, req paymentRequest, expectedID string) (paymentInfo, error) {

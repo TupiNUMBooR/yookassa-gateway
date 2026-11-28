@@ -1,3 +1,4 @@
+// workers.go
 package main
 
 import (
@@ -117,7 +118,7 @@ func (s *service) poll(ctx context.Context) error {
 		if err != nil {
 			var upstream *upstreamError
 			if errors.As(err, &upstream) && (upstream.Status == 400 || upstream.Status == 404 || upstream.Status == 422) {
-				logf("[ERROR] Polling failed: id=%s: %v", r.ID, err)
+				logf("[ERROR] Polling failed: key=%s: %v", r.Key, err)
 				if err = s.store.postpone(ctx, r, now.Add(maxDelay), 0); err != nil {
 					return err
 				}
@@ -125,7 +126,7 @@ func (s *service) poll(ctx context.Context) error {
 			}
 			multiplier = nextMultiplier(multiplier)
 			delay := pollDelay(pollBase(r.CreatedAt, now), multiplier)
-			logf("[ERROR] Polling failed: id=%s: %v", r.ID, err)
+			logf("[ERROR] Polling failed: key=%s: %v", r.Key, err)
 			if err = s.store.postpone(ctx, r, now.Add(delay), 0); err != nil {
 				return err
 			}
@@ -140,7 +141,7 @@ func (s *service) poll(ctx context.Context) error {
 			return err
 		}
 		if terminal(p) {
-			logPaymentStatus(r.ID, p)
+			logPaymentStatus(r.Key, p)
 			signal(s.callbackWake)
 		}
 	}
@@ -149,14 +150,13 @@ func (s *service) poll(ctx context.Context) error {
 
 func logPaymentStatus(id string, p paymentInfo) {
 	if p.Status == "succeeded" {
-		logf("[SUCCESS] Payment succeeded: id=%s", id)
+		logf("[SUCCESS] Payment succeeded: key=%s", id)
 	} else if p.Status == "canceled" {
-		logf("Payment canceled: id=%s", id)
+		logf("Payment canceled: key=%s", id)
 	}
 }
 
 type callbackEvent struct {
-	ID      string          `json:"id"`
 	Key     string          `json:"idempotency_key"`
 	Request json.RawMessage `json:"request"`
 	Payment json.RawMessage `json:"payment"`
@@ -167,7 +167,7 @@ func (s *service) sendCallback(ctx context.Context, r record) error {
 	if err := json.Unmarshal(r.Request, &req); err != nil {
 		return err
 	}
-	body, err := json.Marshal(callbackEvent{r.ID, r.Key, r.Request, r.Payment})
+	body, err := json.Marshal(callbackEvent{r.Key, r.Request, r.Payment})
 	if err != nil {
 		return err
 	}
@@ -211,7 +211,7 @@ func (s *service) dispatch(ctx context.Context) error {
 		now := time.Now()
 		if err != nil {
 			delay := nextCallbackDelay(r.CallbackDelay)
-			logf("[ERROR] Callback failed: id=%s: %v", r.ID, err)
+			logf("[ERROR] Callback failed: key=%s: %v", r.Key, err)
 			if err = s.store.postpone(ctx, r, now.Add(delay), int64(delay/time.Second)); err != nil {
 				return err
 			}
@@ -220,7 +220,7 @@ func (s *service) dispatch(ctx context.Context) error {
 		if err = s.store.delivered(ctx, r, now); err != nil {
 			return err
 		}
-		logf("Callback delivered: id=%s", r.ID)
+		logf("Callback delivered: key=%s", r.Key)
 	}
 	return ctx.Err()
 }

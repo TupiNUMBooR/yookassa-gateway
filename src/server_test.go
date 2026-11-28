@@ -1,3 +1,4 @@
+// server_test.go
 package main
 
 import (
@@ -104,4 +105,42 @@ func TestPollerTracksPendingPayment(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("poller did not wake and track payment")
+}
+
+func TestConcurrentCreate(t *testing.T) {
+	var calls atomic.Int32
+	started := make(chan struct{})
+	release := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			close(started)
+		}
+		<-release
+		_, _ = w.Write([]byte(samplePayment))
+	}))
+	defer upstream.Close()
+	s := newService(testStore(t), &gateway{upstream.URL, "shop", "secret", httpClient()})
+	request := func() *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "/payments", strings.NewReader(sampleRequest))
+		r.Header.Set("Idempotency-Key", "key")
+		w := httptest.NewRecorder()
+		s.routes().ServeHTTP(w, r)
+		return w
+	}
+	first, second := make(chan *httptest.ResponseRecorder, 1), make(chan *httptest.ResponseRecorder, 1)
+	go func() { first <- request() }()
+	<-started
+	go func() { second <- request() }()
+	select {
+	case w := <-second:
+		close(release)
+		<-first
+		t.Fatalf("duplicate returned before creation: %d %s", w.Code, w.Body.String())
+	case <-time.After(250 * time.Millisecond):
+	}
+	close(release)
+	a, b := <-first, <-second
+	if a.Code != 201 || b.Code != 200 || a.Body.String() != b.Body.String() || calls.Load() != 1 {
+		t.Fatalf("unexpected results: %d %s / %d %s, calls=%d", a.Code, a.Body, b.Code, b.Body, calls.Load())
+	}
 }

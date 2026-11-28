@@ -1,24 +1,20 @@
 #!/usr/bin/env bash
 # install-russian-ca.sh
 # Download and install Russian CA certificates.
-set -euo pipefail
-
-if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
-  cat -- "${BASH_SOURCE[0]}"
-  exit
-fi
-
-[[ $# -eq 0 ]] || { echo "Unexpected arguments" >&2; exit 2; }
-
-for cmd in curl openssl mktemp; do
-  command -v "$cmd" >/dev/null || { echo "$cmd is required" >&2; exit 127; }
-done
+set -Eeuo pipefail
 
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 CERT_DIR="$ROOT_DIR/certs"
 BASE_URL='https://gu-st.ru/content/lending'
 ROOT_CA_CERT='russian_trusted_root_ca_pem.crt'
 SUB_CA_CERT='russian_trusted_sub_ca_pem.crt'
+
+for cmd in curl openssl mktemp; do
+  command -v "$cmd" >/dev/null || {
+    echo "$cmd is required" >&2
+    exit 127
+  }
+done
 
 mkdir -p "$CERT_DIR"
 

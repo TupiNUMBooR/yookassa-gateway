@@ -1,3 +1,4 @@
+// payment_test.go
 package main
 
 import (
@@ -14,6 +15,10 @@ func TestDecodeRequest(t *testing.T) {
 	p, a, err := decodeRequest(strings.NewReader(sampleRequest))
 	if err != nil || p.Currency != "RUB" {
 		t.Fatalf("%+v %v", p, err)
+	}
+	foreign, _, err := decodeRequest(strings.NewReader(strings.Replace(sampleRequest, `"amount":"79.00"`, `"amount":"79.00","currency":"USD"`, 1)))
+	if err != nil || foreign.Currency != "USD" {
+		t.Fatalf("currency: %+v %v", foreign, err)
 	}
 	_, b, err := decodeRequest(strings.NewReader(strings.Replace(sampleRequest, `"a":1,"b":2`, `"b":2,"a":1`, 1)))
 	if err != nil || string(a) != string(b) {

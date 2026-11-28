@@ -1,3 +1,4 @@
+// storage.go
 package main
 
 import (
@@ -14,8 +15,7 @@ import (
 
 const schema = `
 CREATE TABLE IF NOT EXISTS payments (
- id TEXT PRIMARY KEY,
- idempotency_key TEXT NOT NULL UNIQUE,
+ idempotency_key TEXT NOT NULL PRIMARY KEY,
  request TEXT NOT NULL,
  payment TEXT,
  status TEXT NOT NULL CHECK(status IN ('creating','polling','delivering','completed','failed','unresolved')),
@@ -31,7 +31,7 @@ CREATE INDEX IF NOT EXISTS idx_polling ON payments(next_attempt_at) WHERE status
 CREATE INDEX IF NOT EXISTS idx_delivering ON payments(next_attempt_at) WHERE status='delivering';
 CREATE INDEX IF NOT EXISTS idx_creating ON payments(created_at) WHERE status='creating';
 `
-const fields = `id,idempotency_key,request,COALESCE(payment,''),status,COALESCE(next_attempt_at,0),created_at,updated_at,COALESCE(completed_at,0),COALESCE(delivered_at,0),callback_delay,error_code`
+const fields = `idempotency_key,request,COALESCE(payment,''),status,COALESCE(next_attempt_at,0),created_at,updated_at,COALESCE(completed_at,0),COALESCE(delivered_at,0),callback_delay,error_code`
 
 // Reserve the key before sending the first upstream request. A short lease
 // permits an explicit client retry after a crash or an uncertain response.
@@ -61,11 +61,66 @@ func openStorage(path string) (*storage, error) {
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	if _, err = db.Exec(schema); err != nil {
+	if err = initSchema(db); err != nil {
 		db.Close()
 		return nil, err
 	}
 	return &storage{db}, nil
+}
+
+// Upgrade the original schema without dropping payment history.
+func initSchema(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var legacy int
+	if err = tx.QueryRow(`SELECT count(*) FROM pragma_table_info('payments') WHERE name='id'`).Scan(&legacy); err != nil {
+		return err
+	}
+	if legacy != 0 {
+		if _, err = tx.Exec(`ALTER TABLE payments RENAME TO payments_legacy`); err != nil {
+			return err
+		}
+	}
+	if _, err = tx.Exec(schema); err != nil {
+		return err
+	}
+	if legacy != 0 {
+		const columns = `idempotency_key,request,payment,status,next_attempt_at,created_at,updated_at,completed_at,delivered_at,callback_delay,error_code`
+		if _, err = tx.Exec(`INSERT INTO payments (` + columns + `) SELECT ` + columns + ` FROM payments_legacy`); err != nil {
+			return err
+		}
+		if _, err = tx.Exec(`DROP TABLE payments_legacy`); err != nil {
+			return err
+		}
+		// The old table owned the original index names.
+		if _, err = tx.Exec(schema); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// Observe an existing attempt without claiming or retrying it.
+func (s *storage) waitCreation(ctx context.Context, initial record) (record, error) {
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		r, err := scanRecord(s.db.QueryRowContext(ctx, `SELECT `+fields+` FROM payments WHERE idempotency_key=?`, initial.Key))
+		if err != nil {
+			return r, err
+		}
+		if r.Status != creating || r.NextAttempt != initial.NextAttempt {
+			return r, nil
+		}
+		select {
+		case <-ctx.Done():
+			return r, ctx.Err()
+		case <-ticker.C:
+		}
+	}
 }
 
 type scanner interface{ Scan(...any) error }
@@ -73,7 +128,7 @@ type scanner interface{ Scan(...any) error }
 func scanRecord(s scanner) (record, error) {
 	var r record
 	var req, pay string
-	err := s.Scan(&r.ID, &r.Key, &req, &pay, &r.Status, &r.NextAttempt, &r.CreatedAt, &r.UpdatedAt, &r.CompletedAt, &r.DeliveredAt, &r.CallbackDelay, &r.ErrorCode)
+	err := s.Scan(&r.Key, &req, &pay, &r.Status, &r.NextAttempt, &r.CreatedAt, &r.UpdatedAt, &r.CompletedAt, &r.DeliveredAt, &r.CallbackDelay, &r.ErrorCode)
 	r.Request = []byte(req)
 	if pay != "" {
 		r.Payment = []byte(pay)
@@ -85,10 +140,6 @@ func millis(t time.Time) int64 { return t.UnixMilli() }
 // The INSERT and retry claim run in one transaction. Only its winner can call
 // YooKassa. Existing confirmed payments never trigger another POST.
 func (s *storage) reserve(ctx context.Context, key string, raw []byte, now time.Time) (record, bool, error) {
-	id, err := newID()
-	if err != nil {
-		return record{}, false, err
-	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return record{}, false, err
@@ -96,7 +147,7 @@ func (s *storage) reserve(ctx context.Context, key string, raw []byte, now time.
 	defer tx.Rollback()
 	n := millis(now)
 	lease := millis(now.Add(createLease))
-	result, err := tx.ExecContext(ctx, `INSERT INTO payments(id,idempotency_key,request,status,next_attempt_at,created_at,updated_at) VALUES(?,?,?,'creating',?,?,?) ON CONFLICT(idempotency_key) DO NOTHING`, id, key, string(raw), lease, n, n)
+	result, err := tx.ExecContext(ctx, `INSERT INTO payments(idempotency_key,request,status,next_attempt_at,created_at,updated_at) VALUES(?,?,'creating',?,?,?) ON CONFLICT(idempotency_key) DO NOTHING`, key, string(raw), lease, n, n)
 	if err != nil {
 		return record{}, false, err
 	}
@@ -114,11 +165,11 @@ func (s *storage) reserve(ctx context.Context, key string, raw []byte, now time.
 	claim := inserted == 1
 	if !claim && r.Status == creating && r.NextAttempt <= n {
 		if now.Sub(time.UnixMilli(r.CreatedAt)) >= createWindow {
-			_, err = tx.ExecContext(ctx, `UPDATE payments SET status='unresolved',next_attempt_at=NULL,updated_at=? WHERE id=?`, n, r.ID)
+			_, err = tx.ExecContext(ctx, `UPDATE payments SET status='unresolved',next_attempt_at=NULL,updated_at=? WHERE idempotency_key=?`, n, r.Key)
 			r.Status = unresolved
 			r.NextAttempt = 0
 		} else {
-			_, err = tx.ExecContext(ctx, `UPDATE payments SET next_attempt_at=?,updated_at=? WHERE id=?`, lease, n, r.ID)
+			_, err = tx.ExecContext(ctx, `UPDATE payments SET next_attempt_at=?,updated_at=? WHERE idempotency_key=?`, lease, n, r.Key)
 			r.NextAttempt = lease
 			claim = true
 		}
@@ -139,7 +190,7 @@ func (s *storage) creationFailure(ctx context.Context, r record, code int, perma
 		status = failed
 		next = nil
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE payments SET status=?,next_attempt_at=?,updated_at=?,error_code=? WHERE id=? AND status='creating' AND next_attempt_at=?`, status, next, millis(now), code, r.ID, r.NextAttempt)
+	_, err := s.db.ExecContext(ctx, `UPDATE payments SET status=?,next_attempt_at=?,updated_at=?,error_code=? WHERE idempotency_key=? AND status='creating' AND next_attempt_at=?`, status, next, millis(now), code, r.Key, r.NextAttempt)
 	return err
 }
 
@@ -155,7 +206,7 @@ func (s *storage) savePayment(ctx context.Context, r record, raw []byte, p payme
 		next = millis(now)
 		done = millis(now)
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE payments SET payment=?,status=?,next_attempt_at=?,updated_at=?,completed_at=?,error_code=0 WHERE id=? AND status=? AND next_attempt_at=?`, string(raw), status, next, millis(now), done, r.ID, r.Status, r.NextAttempt)
+	result, err := s.db.ExecContext(ctx, `UPDATE payments SET payment=?,status=?,next_attempt_at=?,updated_at=?,completed_at=?,error_code=0 WHERE idempotency_key=? AND status=? AND next_attempt_at=?`, string(raw), status, next, millis(now), done, r.Key, r.Status, r.NextAttempt)
 	if err != nil {
 		return err
 	}
@@ -178,11 +229,11 @@ func (s *storage) next(ctx context.Context, status string) (record, error) {
 	return scanRecord(s.db.QueryRowContext(ctx, query))
 }
 func (s *storage) postpone(ctx context.Context, r record, next time.Time, callbackDelay int64) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE payments SET next_attempt_at=?,updated_at=?,callback_delay=? WHERE id=? AND status=?`, millis(next), millis(time.Now()), callbackDelay, r.ID, r.Status)
+	_, err := s.db.ExecContext(ctx, `UPDATE payments SET next_attempt_at=?,updated_at=?,callback_delay=? WHERE idempotency_key=? AND status=?`, millis(next), millis(time.Now()), callbackDelay, r.Key, r.Status)
 	return err
 }
 func (s *storage) delivered(ctx context.Context, r record, now time.Time) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE payments SET status='completed',next_attempt_at=NULL,updated_at=?,delivered_at=?,callback_delay=0 WHERE id=? AND status='delivering'`, millis(now), millis(now), r.ID)
+	_, err := s.db.ExecContext(ctx, `UPDATE payments SET status='completed',next_attempt_at=NULL,updated_at=?,delivered_at=?,callback_delay=0 WHERE idempotency_key=? AND status='delivering'`, millis(now), millis(now), r.Key)
 	return err
 }
 func (s *storage) expireCreating(ctx context.Context, now time.Time) (int64, error) {
