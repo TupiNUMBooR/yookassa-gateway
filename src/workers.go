@@ -1,0 +1,226 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+)
+
+const (
+	freshInterval = 2 * time.Second
+	oldInterval   = 30 * time.Second
+	oldAge        = 30 * time.Minute
+	maxDelay      = 60 * time.Second
+	idleInterval  = 30 * time.Second
+)
+
+func pollBase(createdAt int64, now time.Time) time.Duration {
+	if now.Sub(time.UnixMilli(createdAt)) >= oldAge {
+		return oldInterval
+	}
+	return freshInterval
+}
+func pollDelay(base time.Duration, multiplier int) time.Duration {
+	return min(base*time.Duration(multiplier), maxDelay)
+}
+func nextMultiplier(m int) int { return min(m*2, 32) }
+func nextCallbackDelay(old int64) time.Duration {
+	if old <= 0 {
+		return time.Second
+	}
+	return min(time.Duration(old)*time.Second*2, maxDelay)
+}
+func signal(ch chan struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+func wait(ctx context.Context, wake <-chan struct{}, delay time.Duration) bool {
+	timer := time.NewTimer(max(delay, 0))
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-wake:
+		return true
+	case <-timer.C:
+		return true
+	}
+}
+
+type service struct {
+	store                  *storage
+	gateway                *gateway
+	callbackClient         *http.Client
+	pollWake, callbackWake chan struct{}
+}
+
+func newService(s *storage, g *gateway) *service {
+	return &service{store: s, gateway: g, callbackClient: httpClient(), pollWake: make(chan struct{}, 1), callbackWake: make(chan struct{}, 1)}
+}
+func (s *service) wakeWorkers() { signal(s.pollWake); signal(s.callbackWake) }
+
+func (s *service) poll(ctx context.Context) error {
+	multiplier := 1
+	var lastSweep time.Time
+	for ctx.Err() == nil {
+		now := time.Now()
+		if now.Sub(lastSweep) >= idleInterval {
+			count, err := s.store.expireCreating(ctx, now)
+			if err != nil {
+				return err
+			}
+			if count > 0 {
+				logf("[ERROR] Creation result unresolved for %d payment(s)", count)
+			}
+			lastSweep = now
+		}
+		r, err := s.store.next(ctx, polling)
+		if errors.Is(err, sql.ErrNoRows) {
+			if !wait(ctx, s.pollWake, idleInterval) {
+				break
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if delay := time.Until(time.UnixMilli(r.NextAttempt)); delay > 0 {
+			if !wait(ctx, s.pollWake, min(delay, idleInterval)) {
+				break
+			}
+			continue
+		}
+		var req paymentRequest
+		var previous paymentInfo
+		if err = json.Unmarshal(r.Request, &req); err != nil {
+			return err
+		}
+		if err = json.Unmarshal(r.Payment, &previous); err != nil {
+			return err
+		}
+		raw, err := s.gateway.get(ctx, previous.ID)
+		var p paymentInfo
+		if err == nil {
+			p, err = validatePayment(raw, req, previous.ID)
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		now = time.Now()
+		if err != nil {
+			var upstream *upstreamError
+			if errors.As(err, &upstream) && (upstream.Status == 400 || upstream.Status == 404 || upstream.Status == 422) {
+				logf("[ERROR] Polling failed: id=%s: %v", r.ID, err)
+				if err = s.store.postpone(ctx, r, now.Add(maxDelay), 0); err != nil {
+					return err
+				}
+				continue
+			}
+			multiplier = nextMultiplier(multiplier)
+			delay := pollDelay(pollBase(r.CreatedAt, now), multiplier)
+			logf("[ERROR] Polling failed: id=%s: %v", r.ID, err)
+			if err = s.store.postpone(ctx, r, now.Add(delay), 0); err != nil {
+				return err
+			}
+			// No wake signal may bypass the global upstream backoff.
+			if !wait(ctx, nil, delay) {
+				break
+			}
+			continue
+		}
+		multiplier = 1
+		if err = s.store.savePayment(ctx, r, raw, p, now); err != nil {
+			return err
+		}
+		if terminal(p) {
+			logPaymentStatus(r.ID, p)
+			signal(s.callbackWake)
+		}
+	}
+	return ctx.Err()
+}
+
+func logPaymentStatus(id string, p paymentInfo) {
+	if p.Status == "succeeded" {
+		logf("[SUCCESS] Payment succeeded: id=%s", id)
+	} else if p.Status == "canceled" {
+		logf("Payment canceled: id=%s", id)
+	}
+}
+
+type callbackEvent struct {
+	ID      string          `json:"id"`
+	Key     string          `json:"idempotency_key"`
+	Request json.RawMessage `json:"request"`
+	Payment json.RawMessage `json:"payment"`
+}
+
+func (s *service) sendCallback(ctx context.Context, r record) error {
+	var req paymentRequest
+	if err := json.Unmarshal(r.Request, &req); err != nil {
+		return err
+	}
+	body, err := json.Marshal(callbackEvent{r.ID, r.Key, r.Request, r.Payment})
+	if err != nil {
+		return err
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, req.CallbackURL, bytes.NewReader(body))
+	if err != nil {
+		return errors.New("invalid callback URL")
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	res, err := s.callbackClient.Do(httpReq)
+	if err != nil {
+		return errors.New("callback request failed")
+	}
+	defer res.Body.Close()
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return fmt.Errorf("callback HTTP %d", res.StatusCode)
+	}
+	return nil
+}
+func (s *service) dispatch(ctx context.Context) error {
+	for ctx.Err() == nil {
+		r, err := s.store.next(ctx, delivering)
+		if errors.Is(err, sql.ErrNoRows) {
+			if !wait(ctx, s.callbackWake, idleInterval) {
+				break
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if delay := time.Until(time.UnixMilli(r.NextAttempt)); delay > 0 {
+			if !wait(ctx, s.callbackWake, min(delay, idleInterval)) {
+				break
+			}
+			continue
+		}
+		err = s.sendCallback(ctx, r)
+		if ctx.Err() != nil {
+			break
+		}
+		now := time.Now()
+		if err != nil {
+			delay := nextCallbackDelay(r.CallbackDelay)
+			logf("[ERROR] Callback failed: id=%s: %v", r.ID, err)
+			if err = s.store.postpone(ctx, r, now.Add(delay), int64(delay/time.Second)); err != nil {
+				return err
+			}
+			continue
+		}
+		if err = s.store.delivered(ctx, r, now); err != nil {
+			return err
+		}
+		logf("Callback delivered: id=%s", r.ID)
+	}
+	return ctx.Err()
+}

@@ -1,0 +1,14 @@
+services:
+  yookassa-gateway:
+    build: .
+    image: yookassa-gateway:dev
+    env_file:
+      - .env
+    environment:
+      YOOKASSA_SHOP_ID: ${YOOKASSA_SHOP_ID:?required}
+      YOOKASSA_SECRET_KEY: ${YOOKASSA_SECRET_KEY:?required}
+      YOOKASSA_API_URL: ${YOOKASSA_API_URL:-https://api.yookassa.ru/v3}
+
+    volumes:
+      - ./data:/data
+    restart: unless-stopped

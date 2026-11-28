@@ -1,0 +1,62 @@
+package main
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+const sampleRequest = `{"amount":"79.00","description":"Purchase","return_url":"https://example.com","callback_url":"http://app:8080/events","metadata":{"a":1,"b":2}}`
+const samplePayment = `{"id":"provider-1","status":"pending","paid":false,"amount":{"value":"79.00","currency":"RUB"},"confirmation":{"confirmation_url":"https://example.com/pay"},"extra":123}`
+const finalPayment = `{"id":"provider-1","status":"succeeded","paid":true,"amount":{"value":"79.00","currency":"RUB"},"test":true,"extra":123}`
+
+func TestDecodeRequest(t *testing.T) {
+	p, a, err := decodeRequest(strings.NewReader(sampleRequest))
+	if err != nil || p.Currency != "RUB" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	_, b, err := decodeRequest(strings.NewReader(strings.Replace(sampleRequest, `"a":1,"b":2`, `"b":2,"a":1`, 1)))
+	if err != nil || string(a) != string(b) {
+		t.Fatal("metadata not canonicalized")
+	}
+	for _, amount := range []string{"0.00", "-1.00", "1.1", "1e2", "01.00"} {
+		if _, _, err := decodeRequest(strings.NewReader(strings.Replace(sampleRequest, "79.00", amount, 1))); err == nil {
+			t.Errorf("accepted %s", amount)
+		}
+	}
+	for _, u := range []string{"file:///tmp/a", "http://user:pass@host", "https://", "http://host"} {
+		if validURL(u, true) {
+			t.Errorf("accepted %s", u)
+		}
+	}
+}
+func TestValidatePayment(t *testing.T) {
+	p, _, _ := decodeRequest(strings.NewReader(sampleRequest))
+	if _, err := validatePayment([]byte(samplePayment), p, "provider-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := validatePayment([]byte(finalPayment), p, "provider-1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{strings.Replace(finalPayment, "79.00", "80.00", 1), strings.Replace(finalPayment, `"paid":true`, `"paid":false`, 1), strings.Replace(finalPayment, "provider-1", "other", 1)} {
+		if _, err := validatePayment([]byte(raw), p, "provider-1"); err == nil {
+			t.Fatal("invalid payment accepted")
+		}
+	}
+}
+func TestBackoff(t *testing.T) {
+	now := time.Now()
+	if pollBase(millis(now.Add(-29*time.Minute)), now) != 2*time.Second || pollBase(millis(now.Add(-30*time.Minute)), now) != 30*time.Second {
+		t.Fatal("age threshold")
+	}
+	m := 1
+	for i := 0; i < 100; i++ {
+		m = nextMultiplier(m)
+	}
+	if m != 32 || pollDelay(freshInterval, m) != time.Minute || pollDelay(oldInterval, 2) != time.Minute {
+		t.Fatal("poll cap")
+	}
+	if nextCallbackDelay(0) != time.Second || nextCallbackDelay(1) != 2*time.Second || nextCallbackDelay(60) != time.Minute {
+		t.Fatal("callback backoff")
+	}
+}
