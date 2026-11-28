@@ -106,6 +106,7 @@ func (s *service) poll(ctx context.Context) error {
 		if err = json.Unmarshal(r.Payment, &previous); err != nil {
 			return err
 		}
+        debugf("Polling payment: key=%s", r.Key)
 		raw, err := s.gateway.get(ctx, previous.ID)
 		var p paymentInfo
 		if err == nil {
@@ -137,6 +138,7 @@ func (s *service) poll(ctx context.Context) error {
 			continue
 		}
 		multiplier = 1
+        debugf("Payment status: key=%s status=%s", r.Key, p.Status)
 		if err = s.store.savePayment(ctx, r, raw, p, now); err != nil {
 			return err
 		}
