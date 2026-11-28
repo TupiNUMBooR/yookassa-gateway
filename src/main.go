@@ -13,6 +13,7 @@ import (
 )
 
 var version = "dev"
+const appName = "yookassa-gateway"
 const dbPath = "/data/storage.sqlite"
 const listenAddr = ":8080"
 
@@ -41,7 +42,7 @@ func run() error {
 	defer cancel()
 	server := &http.Server{Addr: listenAddr, Handler: svc.routes(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 45 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
 	errCh := make(chan error, 3)
-	logf("Starting VERSION=%s", version)
+	logf("Starting %s (version=%s)", appName, version)
 	go func() { errCh <- svc.poll(ctx) }()
 	go func() { errCh <- svc.dispatch(ctx) }()
 	go func() { logf("Listening on %s", listenAddr); errCh <- server.ListenAndServe() }()
@@ -56,7 +57,7 @@ func run() error {
 		}
 		cancel()
 	}
-	logf("Shutting down")
+	logf("Shutting down %s (version=%s)", appName, version)
 	shutdownCtx, stop := context.WithTimeout(context.Background(), 9*time.Second)
 	defer stop()
 	if err := server.Shutdown(shutdownCtx); err != nil {
@@ -76,7 +77,7 @@ func run() error {
 			return fmt.Errorf("shutdown timeout: %w", shutdownCtx.Err())
 		}
 	}
-	logf("Stopped VERSION=%s", version)
+	logf("Stopped %s (version=%s)", appName, version)
 	return fatal
 }
 func main() {
