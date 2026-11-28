@@ -61,6 +61,10 @@ type paymentInfo struct {
 	Confirmation struct {
 		URL string `json:"confirmation_url"`
 	} `json:"confirmation"`
+	CancellationDetails struct {
+		Party  string `json:"party"`
+		Reason string `json:"reason"`
+	} `json:"cancellation_details"`
 }
 
 func decodeRequest(r io.Reader) (paymentRequest, []byte, error) {

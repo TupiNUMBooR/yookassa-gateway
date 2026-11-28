@@ -108,7 +108,6 @@ func (s *service) poll(ctx context.Context) error {
 		if err = json.Unmarshal(r.Payment, &previous); err != nil {
 			return err
 		}
-		log.Debug("Polling payment: key=%s", r.Key)
 		raw, err := s.gateway.get(ctx, previous.ID)
 		var p paymentInfo
 		if err == nil {
@@ -152,11 +151,12 @@ func (s *service) poll(ctx context.Context) error {
 	return ctx.Err()
 }
 
-func logPaymentStatus(id string, p paymentInfo) {
-	if p.Status == "succeeded" {
-		log.Success("Payment succeeded: key=%s", id)
-	} else if p.Status == "canceled" {
-		log.Info("Payment canceled: key=%s", id)
+func logPaymentStatus(key string, p paymentInfo) {
+	switch p.Status {
+	case "succeeded":
+		log.Success("Payment succeeded: key=%s amount=%s %s", key, p.Amount.Value, p.Amount.Currency)
+	case "canceled":
+		log.Info("Payment canceled: key=%s reason=%s", key, p.CancellationDetails.Reason)
 	}
 }
 

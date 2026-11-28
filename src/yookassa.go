@@ -53,12 +53,14 @@ func (g *gateway) create(ctx context.Context, p paymentRequest, key string) ([]b
 			Type      string `json:"type"`
 			ReturnURL string `json:"return_url"`
 		} `json:"confirmation"`
-		Description string `json:"description"`
+		Description string            `json:"description"`
+		Metadata    map[string]string `json:"metadata"`
 	}{Capture: true, Description: p.Description}
 	body.Amount.Value = p.Amount
 	body.Amount.Currency = p.Currency
 	body.Confirmation.Type = "redirect"
 	body.Confirmation.ReturnURL = p.ReturnURL
+	body.Metadata = map[string]string{"idempotency_key": key}
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return nil, err

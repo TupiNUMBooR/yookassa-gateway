@@ -65,3 +65,12 @@ func TestBackoff(t *testing.T) {
 		t.Fatal("callback backoff")
 	}
 }
+
+func TestCancellationDetails(t *testing.T) {
+	p, _, _ := decodeRequest(strings.NewReader(sampleRequest))
+	raw := `{"id":"provider-1","status":"canceled","amount":{"value":"79.00","currency":"RUB"},"cancellation_details":{"party":"yoo_money","reason":"expired_on_confirmation"}}`
+	payment, err := validatePayment([]byte(raw), p, "provider-1")
+	if err != nil || payment.CancellationDetails.Party != "yoo_money" || payment.CancellationDetails.Reason != "expired_on_confirmation" {
+		t.Fatalf("%+v %v", payment, err)
+	}
+}

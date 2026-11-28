@@ -24,7 +24,8 @@ func TestGateway(t *testing.T) {
 			}
 			var b map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&b)
-			if b["capture"] != true || b["metadata"] != nil {
+			metadata, ok := b["metadata"].(map[string]any)
+			if b["capture"] != true || !ok || len(metadata) != 1 || metadata["idempotency_key"] != "key" {
 				t.Error("bad create body")
 			}
 		case "GET":
