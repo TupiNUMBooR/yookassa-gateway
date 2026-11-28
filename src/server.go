@@ -2,6 +2,8 @@
 package main
 
 import (
+	log "yookassa-gateway/logger"
+
 	"context"
 	"encoding/json"
 	"errors"
@@ -51,7 +53,7 @@ func (s *service) createPayment(w http.ResponseWriter, h *http.Request) {
 		return
 	}
 	if err != nil {
-		logf("[ERROR] Reserve payment: %v", err)
+		log.Error("Reserve payment: %v", err)
 		writeError(w, 500, "storage error")
 		return
 	}
@@ -63,7 +65,7 @@ func (s *service) createPayment(w http.ResponseWriter, h *http.Request) {
 				return
 			}
 			if err != nil {
-				logf("[ERROR] Wait creation: %v", err)
+				log.Error("Wait creation: %v", err)
 				writeError(w, 500, "storage error")
 				return
 			}
@@ -86,7 +88,7 @@ func (s *service) createPayment(w http.ResponseWriter, h *http.Request) {
 		default:
 			var p paymentInfo
 			if err = json.Unmarshal(r.Payment, &p); err != nil {
-				logf("[ERROR] Read payment: key=%s: %v", r.Key, err)
+				log.Error("Read payment: key=%s: %v", r.Key, err)
 				writeError(w, 500, "storage error")
 				return
 			}
@@ -107,9 +109,9 @@ func (s *service) createPayment(w http.ResponseWriter, h *http.Request) {
 	}
 	if err != nil {
 		code, permanent := creationError(err)
-		logf("[ERROR] Creation failed: key=%s: %v", r.Key, err)
+		log.Error("Creation failed: key=%s: %v", r.Key, err)
 		if saveErr := s.store.creationFailure(ctx, r, code, permanent, time.Now()); saveErr != nil {
-			logf("[ERROR] Save creation failure: key=%s: %v", r.Key, saveErr)
+			log.Error("Save creation failure: key=%s: %v", r.Key, saveErr)
 			writeError(w, 500, "storage error")
 			return
 		}
@@ -122,11 +124,11 @@ func (s *service) createPayment(w http.ResponseWriter, h *http.Request) {
 		return
 	}
 	if err = s.store.savePayment(ctx, r, response, p, time.Now()); err != nil {
-		logf("[ERROR] Save payment: key=%s: %v", r.Key, err)
+		log.Error("Save payment: key=%s: %v", r.Key, err)
 		writeError(w, 500, "storage error")
 		return
 	}
-	logf("Payment created: key=%s amount=%s %s", r.Key, req.Amount, req.Currency)
+	log.Info("Payment created: key=%s amount=%s %s", r.Key, req.Amount, req.Currency)
 	if terminal(p) {
 		logPaymentStatus(r.Key, p)
 	}
