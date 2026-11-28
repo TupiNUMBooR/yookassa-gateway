@@ -1,4 +1,3 @@
-
 # YooKassa Payment Gateway
 
 ![](docs/banner.jpg)
@@ -27,24 +26,40 @@ sequenceDiagram
 
 ## Использование
 
-Создайте `.env`:
+Создайте файл `compose.yml`:
+
+```yaml
+services:
+  yookassa-gateway:
+    image: ghcr.io/tupinumboor/yookassa-gateway:latest
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./data:/data
+```
+
+Рядом создайте файл `.env`:
 
 ```dotenv
+# Обязательные
 YOOKASSA_SHOP_ID=your-shop-id
 YOOKASSA_SECRET_KEY=your-secret-key
+
+# Необязательные (значения по умолчанию)
+DEBUG_LOGS=false
+YOOKASSA_API_URL=https://api.yookassa.ru/v3
 ```
 
 Запустите сервис:
 
 ```sh
-docker compose up -d --build
+docker compose up -d
 ```
 
 API доступен по адресу `http://yookassa-gateway:8080` внутри сети Docker.
 
 - API не имеет авторизации. Используйте только в доверенной сети.
 - `./data` содержит базу данных. Сохраняйте её при обновлениях и используйте один экземпляр сервиса на директорию.
-- `YOOKASSA_API_URL` — необязательное переопределение адреса API ЮKassa.
 
 ## API
 
