@@ -22,7 +22,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
 print("Listening on :8081")
-HTTPServer(("0.0.0.0", 8081), Handler).handle_request()
+HTTPServer(("0.0.0.0", 8081), Handler).serve_forever()
 PY
 
 pid=$!
