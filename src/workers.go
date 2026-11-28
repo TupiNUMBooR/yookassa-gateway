@@ -15,18 +15,25 @@ import (
 )
 
 const (
-	freshInterval = 2 * time.Second
-	oldInterval   = 30 * time.Second
-	oldAge        = 30 * time.Minute
-	maxDelay      = 60 * time.Second
-	idleInterval  = 30 * time.Second
+	minPollInterval = 200 * time.Millisecond
+	maxDelay        = 60 * time.Second
+	idleInterval    = 30 * time.Second
 )
 
 func pollBase(createdAt int64, now time.Time) time.Duration {
-	if now.Sub(time.UnixMilli(createdAt)) >= oldAge {
-		return oldInterval
+	age := now.Sub(time.UnixMilli(createdAt))
+	switch {
+	case age < 2*time.Minute:
+		return 2 * time.Second
+	case age < 10*time.Minute:
+		return 5 * time.Second
+	case age < 30*time.Minute:
+		return 15 * time.Second
+	case age < 2*time.Hour:
+		return 30 * time.Second
+	default:
+		return time.Minute
 	}
-	return freshInterval
 }
 func pollDelay(base time.Duration, multiplier int) time.Duration {
 	return min(base*time.Duration(multiplier), maxDelay)
@@ -71,7 +78,7 @@ func (s *service) wakeWorkers() { signal(s.pollWake); signal(s.callbackWake) }
 
 func (s *service) poll(ctx context.Context) error {
 	multiplier := 1
-	var lastSweep time.Time
+	var lastSweep, nextPoll time.Time
 	for ctx.Err() == nil {
 		now := time.Now()
 		if now.Sub(lastSweep) >= idleInterval {
@@ -108,6 +115,16 @@ func (s *service) poll(ctx context.Context) error {
 		if err = json.Unmarshal(r.Payment, &previous); err != nil {
 			return err
 		}
+		// Wake signals must not bypass the minimum interval between requests.
+		if delay := time.Until(nextPoll); delay > 0 {
+			if !wait(ctx, nil, delay) {
+				break
+			}
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		nextPoll = time.Now().Add(minPollInterval)
 		raw, err := s.gateway.get(ctx, previous.ID)
 		var p paymentInfo
 		if err == nil {

@@ -144,3 +144,46 @@ func TestConcurrentCreate(t *testing.T) {
 		t.Fatalf("unexpected results: %d %s / %d %s, calls=%d", a.Code, a.Body, b.Code, b.Body, calls.Load())
 	}
 }
+
+func TestPollerRateLimit(t *testing.T) {
+	gets := make(chan time.Time, 2)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			_, _ = w.Write([]byte(samplePayment))
+			return
+		}
+		gets <- time.Now()
+		_, _ = w.Write([]byte(finalPayment))
+	}))
+	defer upstream.Close()
+	s := newService(testStore(t), &gateway{upstream.URL, "shop", "secret", httpClient()})
+	for _, key := range []string{"first", "second"} {
+		r := httptest.NewRequest("POST", "/payments", strings.NewReader(sampleRequest))
+		r.Header.Set("Idempotency-Key", key)
+		w := httptest.NewRecorder()
+		s.routes().ServeHTTP(w, r)
+		if w.Code != 201 {
+			t.Fatalf("%d: %s", w.Code, w.Body.String())
+		}
+	}
+	if _, err := s.store.db.Exec("UPDATE payments SET next_attempt_at=0 WHERE status='polling'"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	done := make(chan error, 1)
+	go func() { done <- s.poll(ctx) }()
+	defer func() { cancel(); <-done }()
+	var first time.Time
+	for i := 0; i < 2; i++ {
+		select {
+		case at := <-gets:
+			if i == 0 {
+				first = at
+			} else if elapsed := at.Sub(first); elapsed < minPollInterval-20*time.Millisecond {
+				t.Fatalf("poll requests too close: %s", elapsed)
+			}
+		case <-ctx.Done():
+			t.Fatal("missing polling request")
+		}
+	}
+}

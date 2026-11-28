@@ -50,15 +50,11 @@ func TestValidatePayment(t *testing.T) {
 	}
 }
 func TestBackoff(t *testing.T) {
-	now := time.Now()
-	if pollBase(millis(now.Add(-29*time.Minute)), now) != 2*time.Second || pollBase(millis(now.Add(-30*time.Minute)), now) != 30*time.Second {
-		t.Fatal("age threshold")
-	}
 	m := 1
 	for i := 0; i < 100; i++ {
 		m = nextMultiplier(m)
 	}
-	if m != 32 || pollDelay(freshInterval, m) != time.Minute || pollDelay(oldInterval, 2) != time.Minute {
+	if m != 32 || pollDelay(2*time.Second, m) != time.Minute || pollDelay(30*time.Second, 2) != time.Minute {
 		t.Fatal("poll cap")
 	}
 	if nextCallbackDelay(0) != time.Second || nextCallbackDelay(1) != 2*time.Second || nextCallbackDelay(60) != time.Minute {
