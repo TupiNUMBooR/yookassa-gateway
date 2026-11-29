@@ -5,17 +5,19 @@ RUN apk add --no-cache ca-certificates
 COPY certs/ /usr/local/share/ca-certificates/
 RUN update-ca-certificates
 COPY src/go.* ./
-RUN go mod download
+RUN --mount=type=cache,target=/go/pkg/mod \
+    go mod download
 COPY src/ ./
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    go test -mod=mod ./...
+    go test -mod=readonly ./...
 ARG VERSION
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    mkdir -p /out/etc/ssl/certs /out/data && \
+    mkdir -p /out/etc/ssl/certs /out/data /out/licenses && \
     cp /etc/ssl/certs/ca-certificates.crt /out/etc/ssl/certs/ && \
-    CGO_ENABLED=0 go build -mod=mod -trimpath -ldflags="-s -w -X=main.version=${VERSION:?}" -o /out/server .
+    CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags="-s -w -X=main.version=${VERSION:?}" -o /out/server .
+COPY LICENSE THIRD-PARTY-LICENSES /out/licenses/
 
 FROM scratch
 COPY --from=build /out/ /
