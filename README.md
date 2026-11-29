@@ -26,6 +26,11 @@ sequenceDiagram
 
 ## Использование
 
+Сервис поставляется в виде готового Docker-образа и не требует установки дополнительных зависимостей.
+
+Для запуска необходимы Docker и Docker Compose.
+[Инструкция по установке Docker](https://docs.docker.com/get-docker/).
+
 Создайте файл `compose.yml`:
 
 ```yaml
