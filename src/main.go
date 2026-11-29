@@ -17,7 +17,7 @@ import (
 var version = "dev"
 
 const appName = "yookassa-gateway"
-const dbPath = "/data/storage.sqlite"
+const dbPath = "/data/yookassa.sqlite"
 const listenAddr = ":8080"
 
 func run() error {
