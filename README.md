@@ -1,6 +1,6 @@
 # YooKassa Payment Gateway
 
-![banner](docs/banner.jpg)
+![banner](docs/banner.avif)
 
 ![Latest Release](https://img.shields.io/github/v/release/TupiNUMBooR/yookassa-gateway)
 ![Release Date](https://img.shields.io/github/release-date/TupiNUMBooR/yookassa-gateway)

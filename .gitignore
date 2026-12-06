@@ -1,15 +1,16 @@
-# IDE & AI
+# .dockerignore
+
+## IDE & AI
 .vscode/
 .idea/
 .agents/
 .codex/
 
-# Runtime
+## Runtime
 .env
 data/
 
-# User files
+## User files
 user/
 *.zip
 NEXT.md
-*.tar.gz

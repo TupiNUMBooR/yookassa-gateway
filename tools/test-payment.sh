@@ -21,8 +21,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.end_headers()
 
-print("Listening on :8081")
-HTTPServer(("0.0.0.0", 8081), Handler).serve_forever()
+print("Listening on :17012")
+HTTPServer(("0.0.0.0", 17012), Handler).serve_forever()
 PY
 
 pid=$!
@@ -30,14 +30,14 @@ trap 'kill "$pid" 2>/dev/null || true' EXIT
 sleep 1
 
 echo "Sending payment request..."
-curl -fsS -X POST http://localhost:8080/payments \
+curl -fsS -X POST http://localhost:17011/payments \
   -H 'Content-Type: application/json' \
   -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" \
   -d '{
     "amount": "10.00",
     "description": "Test payment",
     "return_url": "https://example.com",
-    "callback_url": "http://host.docker.internal:8081"
+    "callback_url": "http://host.docker.internal:17012"
   }' | jq .
 
 echo "Waiting for callback..."
