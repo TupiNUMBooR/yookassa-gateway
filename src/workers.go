@@ -194,16 +194,16 @@ func (s *service) sendCallback(ctx context.Context, r record) error {
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, req.CallbackURL, bytes.NewReader(body))
 	if err != nil {
-		return errors.New("invalid callback URL")
+		return fmt.Errorf("invalid callback URL: url=%q", req.CallbackURL)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	res, err := s.callbackClient.Do(httpReq)
 	if err != nil {
-		return errors.New("callback request failed")
+		return fmt.Errorf("callback request failed: url=%q", req.CallbackURL)
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return fmt.Errorf("callback HTTP %d", res.StatusCode)
+		return fmt.Errorf("callback HTTP %d: url=%q", res.StatusCode, req.CallbackURL)
 	}
 	return nil
 }
