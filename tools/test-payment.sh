@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # test-payment.sh
-# Create a test payment and listen for its callback.
+# Listen for callbacks. Use --send to create a new test payment.
 set -euo pipefail
 
 if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
@@ -8,7 +8,7 @@ if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
   exit
 fi
 
-[[ $# -eq 0 ]] || { echo "Unexpected arguments" >&2; exit 2; }
+[[ $# -eq 0 || ( $# -eq 1 && "${1:-}" == --send ) ]] || { echo "Unexpected arguments" >&2; exit 2; }
 
 python3 -u - <<'PY' &
 from http.server import HTTPServer, BaseHTTPRequestHandler
@@ -27,18 +27,20 @@ PY
 
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true' EXIT
-sleep 1
 
-echo "Sending payment request..."
-curl -fsS -X POST http://localhost:17011/payments \
-  -H 'Content-Type: application/json' \
-  -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" \
-  -d '{
-    "amount": "10.00",
-    "description": "Test payment",
-    "return_url": "https://example.com",
-    "callback_url": "http://host.docker.internal:17012"
-  }' | jq .
+if [[ "${1:-}" == --send ]]; then
+  sleep 1
+  echo "Sending payment request..."
+  curl -fsS -X POST http://localhost:17011/payments \
+    -H 'Content-Type: application/json' \
+    -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" \
+    -d '{
+      "amount": "10.00",
+      "description": "Test payment",
+      "return_url": "https://example.com",
+      "callback_url": "http://host.docker.internal:17012"
+    }' | jq .
+fi
 
 echo "Waiting for callback..."
 wait "$pid"
