@@ -2,8 +2,6 @@
 package main
 
 import (
-	log "yookassa-gateway/logger"
-
 	"bytes"
 	"context"
 	"database/sql"
@@ -12,6 +10,8 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+
+	"github.com/tupinumboor/go-logger"
 )
 
 const (
@@ -87,7 +87,7 @@ func (s *service) poll(ctx context.Context) error {
 				return err
 			}
 			if count > 0 {
-				log.Error("Creation result unresolved for %d payment(s)", count)
+				logger.Error("Creation result unresolved for %d payment(s)", count)
 			}
 			lastSweep = now
 		}
@@ -137,7 +137,7 @@ func (s *service) poll(ctx context.Context) error {
 		if err != nil {
 			var upstream *upstreamError
 			if errors.As(err, &upstream) && (upstream.Status == 400 || upstream.Status == 404 || upstream.Status == 422) {
-				log.Error("Polling failed: key=%s: %v", r.Key, err)
+				logger.Error("Polling failed: key=%s: %v", r.Key, err)
 				if err = s.store.postpone(ctx, r, now.Add(maxDelay), 0); err != nil {
 					return err
 				}
@@ -145,7 +145,7 @@ func (s *service) poll(ctx context.Context) error {
 			}
 			multiplier = nextMultiplier(multiplier)
 			delay := pollDelay(pollBase(r.CreatedAt, now), multiplier)
-			log.Error("Polling failed: key=%s: %v", r.Key, err)
+			logger.Error("Polling failed: key=%s: %v", r.Key, err)
 			if err = s.store.postpone(ctx, r, now.Add(delay), 0); err != nil {
 				return err
 			}
@@ -156,7 +156,7 @@ func (s *service) poll(ctx context.Context) error {
 			continue
 		}
 		multiplier = 1
-		log.Debug("Payment polled: key=%s status=%s", r.Key, p.Status)
+		logger.Debug("Payment polled: key=%s status=%s", r.Key, p.Status)
 		if err = s.store.savePayment(ctx, r, raw, p, now); err != nil {
 			return err
 		}
@@ -171,9 +171,9 @@ func (s *service) poll(ctx context.Context) error {
 func logPaymentStatus(key string, p paymentInfo) {
 	switch p.Status {
 	case "succeeded":
-		log.Success("Payment succeeded: key=%s amount=%s %s", key, p.Amount.Value, p.Amount.Currency)
+		logger.Success("Payment succeeded: key=%s amount=%s %s", key, p.Amount.Value, p.Amount.Currency)
 	case "canceled":
-		log.Info("Payment canceled: key=%s reason=%s", key, p.CancellationDetails.Reason)
+		logger.Info("Payment canceled: key=%s reason=%s", key, p.CancellationDetails.Reason)
 	}
 }
 
@@ -232,7 +232,7 @@ func (s *service) dispatch(ctx context.Context) error {
 		now := time.Now()
 		if err != nil {
 			delay := nextCallbackDelay(r.CallbackDelay)
-			log.Error("Callback failed: key=%s: %v", r.Key, err)
+			logger.Error("Callback failed: key=%s: %v", r.Key, err)
 			if err = s.store.postpone(ctx, r, now.Add(delay), int64(delay/time.Second)); err != nil {
 				return err
 			}
@@ -241,7 +241,7 @@ func (s *service) dispatch(ctx context.Context) error {
 		if err = s.store.delivered(ctx, r, now); err != nil {
 			return err
 		}
-		log.Info("Callback delivered: key=%s", r.Key)
+		logger.Info("Callback delivered: key=%s", r.Key)
 	}
 	return ctx.Err()
 }

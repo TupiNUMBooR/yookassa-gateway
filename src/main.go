@@ -2,8 +2,6 @@
 package main
 
 import (
-	log "yookassa-gateway/logger"
-
 	"context"
 	"errors"
 	"fmt"
@@ -12,6 +10,8 @@ import (
 	ossignal "os/signal"
 	"syscall"
 	"time"
+
+	"github.com/tupinumboor/go-logger"
 )
 
 var version = "dev"
@@ -45,10 +45,10 @@ func run() error {
 	defer cancel()
 	server := &http.Server{Addr: listenAddr, Handler: svc.routes(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 45 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
 	errCh := make(chan error, 3)
-	log.Info("Starting %s (version=%s)", appName, version)
+	logger.Info("Starting %s (version=%s)", appName, version)
 	go func() { errCh <- svc.poll(ctx) }()
 	go func() { errCh <- svc.dispatch(ctx) }()
-	go func() { log.Info("Listening on %s", listenAddr); errCh <- server.ListenAndServe() }()
+	go func() { logger.Info("Listening on %s", listenAddr); errCh <- server.ListenAndServe() }()
 	var fatal error
 	remaining := 3
 	select {
@@ -60,7 +60,7 @@ func run() error {
 		}
 		cancel()
 	}
-	log.Info("Shutting down %s (version=%s)", appName, version)
+	logger.Info("Shutting down %s (version=%s)", appName, version)
 	shutdownCtx, stop := context.WithTimeout(context.Background(), 9*time.Second)
 	defer stop()
 	if err := server.Shutdown(shutdownCtx); err != nil {
@@ -80,12 +80,12 @@ func run() error {
 			return fmt.Errorf("shutdown timeout: %w", shutdownCtx.Err())
 		}
 	}
-	log.Info("Stopped %s (version=%s)", appName, version)
+	logger.Info("Stopped %s (version=%s)", appName, version)
 	return fatal
 }
 func main() {
 	if err := run(); err != nil {
-		log.Error("%v", err)
+		logger.Error("%v", err)
 		os.Exit(1)
 	}
 }
