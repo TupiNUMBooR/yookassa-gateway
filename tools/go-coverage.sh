@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# coverage.sh
+# go-coverage.sh
 set -euo pipefail
 
 mkdir -p ./user

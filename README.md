@@ -1,3 +1,5 @@
+<!-- README.md -->
+
 # YooKassa Payment Gateway
 
 ![banner](docs/banner.avif)
