@@ -68,37 +68,14 @@ func openStorage(path string) (*storage, error) {
 	return &storage{db}, nil
 }
 
-// Upgrade the original schema without dropping payment history.
 func initSchema(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	var legacy int
-	if err = tx.QueryRow(`SELECT count(*) FROM pragma_table_info('payments') WHERE name='id'`).Scan(&legacy); err != nil {
-		return err
-	}
-	if legacy != 0 {
-		if _, err = tx.Exec(`ALTER TABLE payments RENAME TO payments_legacy`); err != nil {
-			return err
-		}
-	}
 	if _, err = tx.Exec(schema); err != nil {
 		return err
-	}
-	if legacy != 0 {
-		const columns = `idempotency_key,request,payment,status,next_attempt_at,created_at,updated_at,completed_at,delivered_at,callback_delay,error_code`
-		if _, err = tx.Exec(`INSERT INTO payments (` + columns + `) SELECT ` + columns + ` FROM payments_legacy`); err != nil {
-			return err
-		}
-		if _, err = tx.Exec(`DROP TABLE payments_legacy`); err != nil {
-			return err
-		}
-		// The old table owned the original index names.
-		if _, err = tx.Exec(schema); err != nil {
-			return err
-		}
 	}
 	return tx.Commit()
 }
