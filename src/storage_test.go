@@ -119,6 +119,49 @@ func TestUncertainCreation(t *testing.T) {
 	}
 }
 
+func TestSavePaymentRejectsStaleCreationLease(t *testing.T) {
+	s := testStore(t)
+	req, raw, err := decodeRequest(strings.NewReader(sampleRequest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	old, claim, err := s.reserve(t.Context(), "key", raw, now)
+	if err != nil || !claim {
+		t.Fatalf("first reserve: claim=%t err=%v", claim, err)
+	}
+	current, claim, err := s.reserve(t.Context(), "key", raw, now.Add(createLease))
+	if err != nil || !claim {
+		t.Fatalf("second reserve: claim=%t err=%v", claim, err)
+	}
+	p, err := validatePayment([]byte(samplePayment), req, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.savePayment(t.Context(), old, []byte(samplePayment), p, now); err == nil || err.Error() != "payment state changed before save" {
+		t.Fatalf("stale save error = %v", err)
+	}
+	if err := s.savePayment(t.Context(), current, []byte(samplePayment), p, now.Add(createLease)); err != nil {
+		t.Fatalf("save with current lease: %v", err)
+	}
+}
+
+func TestWaitCreationAfterRecordRemoved(t *testing.T) {
+	s := testStore(t)
+	_, err := s.waitCreation(t.Context(), record{Key: "missing"})
+	if !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("waitCreation error = %v, want sql.ErrNoRows", err)
+	}
+}
+
+func TestOpenStorageRejectsMissingDirectory(t *testing.T) {
+	s, err := openStorage(filepath.Join(t.TempDir(), "missing", "db.sqlite"))
+	if err == nil {
+		s.db.Close()
+		t.Fatal("openStorage created a database in a missing directory")
+	}
+}
+
 func TestLegacySchemaMigration(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "db.sqlite")
 	db, err := sql.Open("sqlite", path)

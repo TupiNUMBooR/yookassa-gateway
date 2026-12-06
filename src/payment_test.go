@@ -49,6 +49,36 @@ func TestValidatePayment(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeRequestRejectsInvalidFields(t *testing.T) {
+	for _, tc := range []struct{ name, body, want string }{
+		{"multiple objects", sampleRequest + " {}", "expected one JSON object"},
+		{"blank description", strings.Replace(sampleRequest, "Purchase", " ", 1), "description must contain 1 to 128 characters"},
+		{"invalid return URL", strings.Replace(sampleRequest, "https://example.com", "http://example.com", 1), "return_url must be an HTTPS URL"},
+		{"invalid callback URL", strings.Replace(sampleRequest, "http://app:8080/events", "file:///tmp/events", 1), "callback_url must be an HTTP or HTTPS URL"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, _, err := decodeRequest(strings.NewReader(tc.body)); err == nil || err.Error() != tc.want {
+				t.Fatalf("decode error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestValidatePaymentRejectsInvalidUpstreamData(t *testing.T) {
+	p, _, err := decodeRequest(strings.NewReader(sampleRequest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ body, want string }{
+		{"{", "invalid YooKassa JSON"},
+		{strings.Replace(samplePayment, "pending", "unknown", 1), "unknown payment status"},
+	} {
+		if _, err := validatePayment([]byte(tc.body), p, "provider-1"); err == nil || err.Error() != tc.want {
+			t.Fatalf("validation error = %v, want %q", err, tc.want)
+		}
+	}
+}
 func TestBackoff(t *testing.T) {
 	m := 1
 	for i := 0; i < 100; i++ {

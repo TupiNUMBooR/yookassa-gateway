@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -185,5 +186,183 @@ func TestPollerRateLimit(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatal("missing polling request")
 		}
+	}
+}
+
+func TestCreatePaymentRejectsInvalidRequests(t *testing.T) {
+	handler := newService(nil, nil).routes()
+	for _, tc := range []struct{ name, key, body, message string }{
+		{"missing key", "", sampleRequest, "Idempotency-Key must contain 1 to 64 visible ASCII characters"},
+		{"invalid body", "key", "{", "invalid JSON request"},
+		{"oversized body", "key", strings.Repeat(" ", maxRequestBytes) + sampleRequest, "invalid JSON request"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := requestPayment(handler, tc.key, tc.body)
+			assertPaymentError(t, w, http.StatusBadRequest, tc.message)
+		})
+	}
+}
+
+func TestCreatePaymentUpstreamFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		upstreamCode int
+		body         string
+		wantCode     int
+		wantStatus   string
+	}{
+		{"rejected", 422, "", 400, failed},
+		{"authentication failure", 401, "", 502, creating},
+		{"rate limited", 429, "", 503, creating},
+		{"server error", 500, "", 503, creating},
+		{"unexpected status", 204, "", 502, creating},
+		{"invalid payment", 200, "{}", 502, creating},
+		{"invalid confirmation URL", 200, strings.Replace(samplePayment, "https://example.com/pay", "http://example.com/pay", 1), 502, creating},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.WriteHeader(tc.upstreamCode)
+				if tc.body != "" {
+					_, _ = w.Write([]byte(tc.body))
+				}
+			}))
+			defer upstream.Close()
+			store := testStore(t)
+			handler := newService(store, &gateway{upstream.URL, "shop", "secret", httpClient()}).routes()
+
+			w := requestPayment(handler, "key", sampleRequest)
+			assertPaymentError(t, w, tc.wantCode, http.StatusText(tc.wantCode))
+			var body struct {
+				UpstreamStatus int `json:"upstream_status"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			wantUpstreamStatus := tc.upstreamCode
+			if tc.upstreamCode == http.StatusOK {
+				wantUpstreamStatus = 0
+			}
+			if body.UpstreamStatus != wantUpstreamStatus {
+				t.Fatalf("upstream status = %d, want %d", body.UpstreamStatus, wantUpstreamStatus)
+			}
+			var status string
+			var code int
+			if err := store.db.QueryRow("SELECT status,error_code FROM payments WHERE idempotency_key='key'").Scan(&status, &code); err != nil || status != tc.wantStatus || code != tc.wantCode {
+				t.Fatalf("stored status=%q code=%d err=%v", status, code, err)
+			}
+			if tc.wantStatus == failed {
+				w = requestPayment(handler, "key", sampleRequest)
+				assertPaymentError(t, w, tc.wantCode, "payment creation rejected")
+			} else {
+				w = requestPayment(handler, "key", sampleRequest)
+				assertPaymentError(t, w, tc.wantCode, http.StatusText(tc.wantCode))
+			}
+			wantCalls := int32(1)
+			if tc.wantStatus == creating {
+				wantCalls = 2
+			}
+			if calls.Load() != wantCalls {
+				t.Fatalf("upstream calls = %d, want %d", calls.Load(), wantCalls)
+			}
+		})
+	}
+}
+
+func TestCreatePaymentRejectsExistingConflicts(t *testing.T) {
+	store := testStore(t)
+	handler := newService(store, nil).routes()
+	_, raw, err := decodeRequest(strings.NewReader(sampleRequest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, claim, err := store.reserve(t.Context(), "key", raw, time.Now().Add(-24*time.Hour)); err != nil || !claim {
+		t.Fatalf("reserve: claim=%t err=%v", claim, err)
+	}
+
+	w := requestPayment(handler, "key", strings.Replace(sampleRequest, "79.00", "80.00", 1))
+	assertPaymentError(t, w, http.StatusConflict, "idempotency key already used for a different request")
+	w = requestPayment(handler, "key", sampleRequest)
+	assertPaymentError(t, w, http.StatusConflict, "creation result unresolved; do not retry with a new key without reconciliation")
+}
+
+func TestCreatePaymentReportsStorageFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"reserve", 0, ""},
+		{"save payment", http.StatusOK, samplePayment},
+		{"save upstream rejection", http.StatusUnprocessableEntity, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := testStore(t)
+			var calls int
+			client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				calls++
+				if err := store.db.Close(); err != nil {
+					t.Fatal(err)
+				}
+				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+			})}
+			wantCalls := 1
+			if tc.status == 0 {
+				wantCalls = 0
+				if err := store.db.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			handler := newService(store, &gateway{"https://example.test", "shop", "secret", client}).routes()
+			w := requestPayment(handler, "key", sampleRequest)
+			assertPaymentError(t, w, http.StatusInternalServerError, "storage error")
+			if calls != wantCalls {
+				t.Fatalf("upstream calls = %d, want %d", calls, wantCalls)
+			}
+		})
+	}
+}
+
+func TestCreatePaymentRejectsInvalidStoredPayment(t *testing.T) {
+	store := testStore(t)
+	now := time.Now()
+	req, raw, err := decodeRequest(strings.NewReader(sampleRequest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, claim, err := store.reserve(t.Context(), "key", raw, now)
+	if err != nil || !claim {
+		t.Fatalf("reserve: claim=%t err=%v", claim, err)
+	}
+	p, err := validatePayment([]byte(samplePayment), req, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.savePayment(t.Context(), r, []byte(samplePayment), p, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec("UPDATE payments SET payment='{' WHERE idempotency_key='key'"); err != nil {
+		t.Fatal(err)
+	}
+	w := requestPayment(newService(store, nil).routes(), "key", sampleRequest)
+	assertPaymentError(t, w, http.StatusInternalServerError, "storage error")
+}
+
+func requestPayment(handler http.Handler, key, body string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(http.MethodPost, "/payments", strings.NewReader(body))
+	r.Header.Set("Idempotency-Key", key)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	return w
+}
+
+func assertPaymentError(t *testing.T, w *httptest.ResponseRecorder, code int, message string) {
+	t.Helper()
+	var body struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != code || body.Error != message {
+		t.Fatalf("response = %d %s, want %d %q", w.Code, w.Body.String(), code, message)
 	}
 }
