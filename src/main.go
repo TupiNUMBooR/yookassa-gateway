@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	ossignal "os/signal"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/tupinumboor/go-http-log"
 	"github.com/tupinumboor/go-logger"
 )
 
@@ -40,7 +43,13 @@ func run() error {
 		return err
 	}
 	defer store.db.Close()
-	svc := newService(store, &gateway{base, shop, secret, httpClient()})
+	apiURL, _ := url.Parse(base)
+	apiPath := strings.TrimRight(apiURL.EscapedPath(), "/")
+	client := httplog.Client(httpClient(),
+		httplog.WithPaths(apiURL.Hostname(), apiPath+"/payments"),
+		httplog.WithRoutes(apiURL.Hostname(), "GET "+apiPath+"/payments/{id}"),
+	)
+	svc := newService(store, &gateway{base, shop, secret, client})
 	ctx, cancel := ossignal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
 	server := &http.Server{Addr: listenAddr, Handler: svc.routes(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 45 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}

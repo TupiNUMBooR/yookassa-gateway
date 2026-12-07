@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/tupinumboor/go-http-log"
 	"github.com/tupinumboor/go-logger"
 )
 
@@ -30,7 +31,7 @@ func writeError(w http.ResponseWriter, status int, message string) {
 func (s *service) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /payments", s.createPayment)
-	return mux
+	return httplog.Handler(mux)
 }
 func (s *service) createPayment(w http.ResponseWriter, h *http.Request) {
 	key := h.Header.Get("Idempotency-Key")

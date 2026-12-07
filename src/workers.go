@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/tupinumboor/go-http-log"
 	"github.com/tupinumboor/go-logger"
 )
 
@@ -72,7 +73,7 @@ type service struct {
 }
 
 func newService(s *storage, g *gateway) *service {
-	return &service{store: s, gateway: g, callbackClient: httpClient(), pollWake: make(chan struct{}, 1), callbackWake: make(chan struct{}, 1)}
+	return &service{store: s, gateway: g, callbackClient: httplog.Client(httpClient()), pollWake: make(chan struct{}, 1), callbackWake: make(chan struct{}, 1)}
 }
 func (s *service) wakeWorkers() { signal(s.pollWake); signal(s.callbackWake) }
 
