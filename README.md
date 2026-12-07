@@ -50,6 +50,9 @@ services:
     image: ghcr.io/tupinumboor/yookassa-gateway:latest
     restart: unless-stopped
     env_file: .env
+    environment:
+      YOOKASSA_RETURN_URL: https://example.com/thanks
+      YOOKASSA_CALLBACK_URL: http://app:8080/events/payment
     volumes:
       - ./data:/data
 ```
@@ -65,6 +68,10 @@ YOOKASSA_SECRET_KEY=your-secret-key
 DEBUG_LOGS=false
 YOOKASSA_API_URL=https://api.yookassa.ru/v3
 ```
+
+`YOOKASSA_RETURN_URL` — HTTPS-адрес возврата пользователя после оплаты.
+`YOOKASSA_CALLBACK_URL` — HTTP или HTTPS-адрес для результата платежа.
+После изменения настроек и перезапуска шлюз использует новые адреса для повторных запросов и ожидающих колбэков.
 
 Запустите сервис:
 
@@ -90,8 +97,6 @@ curl -X POST http://yookassa-gateway:8080/payments \
   -d '{
     "amount": "79.00",
     "description": "Покупка",
-    "return_url": "https://example.com/thanks",
-    "callback_url": "http://app:8080/events/payment",
     "metadata": {"order_id": "123"}
   }'
 ```
@@ -101,8 +106,6 @@ curl -X POST http://yookassa-gateway:8080/payments \
 | amount | Положительная сумма, два знака после точки |
 | currency | Валюта платежа, по умолчанию RUB |
 | description | Описание платежа |
-| return_url | Адрес возврата пользователя (HTTPS) |
-| callback_url | Адрес получения результата (HTTP/HTTPS) |
 | metadata | Необязательный JSON клиента, возвращаемый в колбэке и не передаваемый в ЮKassa |
 
 Используйте уникальный `Idempotency-Key` для каждой покупки и сохраняйте его при повторных запросах, в том числе после ошибок и таймаутов. Шлюз также сохраняет этот ключ в метаданных платежа ЮKassa (`idempotency_key`).
@@ -136,7 +139,7 @@ curl -X POST http://yookassa-gateway:8080/payments \
 
 ### Колбэк
 
-При получении статуса `succeeded` или `canceled` сервис отправляет POST-запрос на `callback_url`:
+При получении статуса `succeeded` или `canceled` сервис отправляет POST-запрос на текущий `YOOKASSA_CALLBACK_URL`:
 
 ```json
 {
@@ -145,8 +148,6 @@ curl -X POST http://yookassa-gateway:8080/payments \
     "amount": "79.00",
     "currency": "RUB",
     "description": "Покупка",
-    "return_url": "https://example.com/thanks",
-    "callback_url": "http://app:8080/events/payment",
     "metadata": {"order_id": "123"}
   },
   "payment": {

@@ -26,6 +26,10 @@ func TestGateway(t *testing.T) {
 			}
 			var b map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&b)
+			confirmation, ok := b["confirmation"].(map[string]any)
+			if !ok || confirmation["return_url"] != "https://example.com" {
+				t.Errorf("unexpected return URL: %v", b["confirmation"])
+			}
 			metadata, ok := b["metadata"].(map[string]any)
 			if b["capture"] != true || !ok || len(metadata) != 1 || metadata["idempotency_key"] != "key" {
 				t.Error("bad create body")
@@ -41,7 +45,7 @@ func TestGateway(t *testing.T) {
 	}))
 	defer upstream.Close()
 	g := gateway{upstream.URL + "/v3", "shop", "secret", httpClient()}
-	for _, call := range []func() ([]byte, error){func() ([]byte, error) { return g.create(context.Background(), p, "key") }, func() ([]byte, error) { return g.get(context.Background(), "provider-1") }} {
+	for _, call := range []func() ([]byte, error){func() ([]byte, error) { return g.create(context.Background(), p, "key", "https://example.com") }, func() ([]byte, error) { return g.get(context.Background(), "provider-1") }} {
 		raw, err := call()
 		if err != nil || string(raw) != samplePayment {
 			t.Fatalf("%s %v", raw, err)

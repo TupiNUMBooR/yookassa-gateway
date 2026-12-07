@@ -32,16 +32,21 @@ func TestPollBase(t *testing.T) {
 }
 
 func TestSendCallbackErrorsIncludeURL(t *testing.T) {
-	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/rejected" {
+			return &http.Response{StatusCode: http.StatusInternalServerError, Body: http.NoBody}, nil
+		}
 		return nil, errors.New("test transport failure")
 	})}
 	s := &service{callbackClient: client}
 	for _, tc := range []struct{ name, url, want string }{
 		{"transport failure", "http://app:8080/events", "callback request failed"},
+		{"HTTP error", "http://app:8080/rejected", "callback HTTP 500"},
 		{"invalid URL", "http://app/%zz", "invalid callback URL"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			raw, err := json.Marshal(paymentRequest{CallbackURL: tc.url})
+			s.callbackURL = tc.url
+			raw, err := json.Marshal(paymentRequest{})
 			if err != nil {
 				t.Fatal(err)
 			}

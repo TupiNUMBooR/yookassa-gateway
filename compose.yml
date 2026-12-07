@@ -9,6 +9,9 @@ services:
     restart: unless-stopped
     env_file:
       - .env
+    environment:
+      YOOKASSA_RETURN_URL: https://example.com
+      YOOKASSA_CALLBACK_URL: http://host.docker.internal:17012
     volumes:
       - ./data:/data
     ports:

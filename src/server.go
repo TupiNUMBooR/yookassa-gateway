@@ -98,7 +98,7 @@ func (s *service) createPayment(w http.ResponseWriter, h *http.Request) {
 	}
 	// Never make multiple upstream attempts in a single incoming request.
 	upstreamCtx, stop := context.WithTimeout(ctx, 30*time.Second)
-	response, err := s.gateway.create(upstreamCtx, req, key)
+	response, err := s.gateway.create(upstreamCtx, req, key, s.returnURL)
 	stop()
 	var p paymentInfo
 	if err == nil {

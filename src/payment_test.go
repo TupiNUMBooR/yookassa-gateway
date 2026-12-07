@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-const sampleRequest = `{"amount":"79.00","description":"Purchase","return_url":"https://example.com","callback_url":"http://app:8080/events","metadata":{"a":1,"b":2}}`
+const sampleRequest = `{"amount":"79.00","description":"Purchase","metadata":{"a":1,"b":2}}`
 const samplePayment = `{"id":"provider-1","status":"pending","paid":false,"amount":{"value":"79.00","currency":"RUB"},"confirmation":{"confirmation_url":"https://example.com/pay"},"extra":123}`
 const finalPayment = `{"id":"provider-1","status":"succeeded","paid":true,"amount":{"value":"79.00","currency":"RUB"},"test":true,"extra":123}`
 
@@ -54,8 +54,8 @@ func TestDecodeRequestRejectsInvalidFields(t *testing.T) {
 	for _, tc := range []struct{ name, body, want string }{
 		{"multiple objects", sampleRequest + " {}", "expected one JSON object"},
 		{"blank description", strings.Replace(sampleRequest, "Purchase", " ", 1), "description must contain 1 to 128 characters"},
-		{"invalid return URL", strings.Replace(sampleRequest, "https://example.com", "http://example.com", 1), "return_url must be an HTTPS URL"},
-		{"invalid callback URL", strings.Replace(sampleRequest, "http://app:8080/events", "file:///tmp/events", 1), "callback_url must be an HTTP or HTTPS URL"},
+		{"return URL in request", strings.Replace(sampleRequest, `"amount"`, `"return_url":"https://example.com","amount"`, 1), "invalid JSON request"},
+		{"callback URL in request", strings.Replace(sampleRequest, `"amount"`, `"callback_url":"http://app/events","amount"`, 1), "invalid JSON request"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, _, err := decodeRequest(strings.NewReader(tc.body)); err == nil || err.Error() != tc.want {

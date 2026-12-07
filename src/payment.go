@@ -31,8 +31,6 @@ type paymentRequest struct {
 	Amount      string          `json:"amount"`
 	Currency    string          `json:"currency"`
 	Description string          `json:"description"`
-	ReturnURL   string          `json:"return_url"`
-	CallbackURL string          `json:"callback_url"`
 	Metadata    json.RawMessage `json:"metadata,omitempty"`
 }
 
@@ -85,12 +83,6 @@ func decodeRequest(r io.Reader) (paymentRequest, []byte, error) {
 	}
 	if strings.TrimSpace(p.Description) == "" || utf8.RuneCountInString(p.Description) > 128 {
 		return p, nil, errors.New("description must contain 1 to 128 characters")
-	}
-	if !validURL(p.ReturnURL, true) {
-		return p, nil, errors.New("return_url must be an HTTPS URL")
-	}
-	if !validURL(p.CallbackURL, false) {
-		return p, nil, errors.New("callback_url must be an HTTP or HTTPS URL")
 	}
 	if len(p.Metadata) > 0 {
 		// Normalize object key order and whitespace without rounding numbers.

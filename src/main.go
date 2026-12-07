@@ -32,6 +32,13 @@ func run() error {
 	if !validURL(base, false) {
 		return errors.New("invalid YOOKASSA_API_URL")
 	}
+	returnURL, callbackURL := os.Getenv("YOOKASSA_RETURN_URL"), os.Getenv("YOOKASSA_CALLBACK_URL")
+	if !validURL(returnURL, true) {
+		return errors.New("YOOKASSA_RETURN_URL must be an HTTPS URL")
+	}
+	if !validURL(callbackURL, false) {
+		return errors.New("YOOKASSA_CALLBACK_URL must be an HTTP or HTTPS URL")
+	}
 	if err := os.MkdirAll("/data", 0700); err != nil {
 		return err
 	}
@@ -41,6 +48,7 @@ func run() error {
 	}
 	defer store.db.Close()
 	svc := newService(store, &gateway{base, shop, secret, httpClient()})
+	svc.returnURL, svc.callbackURL = returnURL, callbackURL
 	ctx, cancel := ossignal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
 	server := &http.Server{Addr: listenAddr, Handler: svc.routes(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 45 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}

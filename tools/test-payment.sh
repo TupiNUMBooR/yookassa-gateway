@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # test-payment.sh
 # Listen for callbacks. Use --send to create a new test payment.
+# The local compose.yml sends callbacks to host.docker.internal:17012.
 set -euo pipefail
 
 if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
@@ -36,9 +37,7 @@ if [[ "${1:-}" == --send ]]; then
     -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" \
     -d '{
       "amount": "10.00",
-      "description": "Test payment",
-      "return_url": "https://example.com",
-      "callback_url": "http://host.docker.internal:17012"
+      "description": "Test payment"
     }' | jq .
 fi
 

@@ -68,6 +68,7 @@ type service struct {
 	store                  *storage
 	gateway                *gateway
 	callbackClient         *http.Client
+	returnURL, callbackURL string
 	pollWake, callbackWake chan struct{}
 }
 
@@ -184,26 +185,22 @@ type callbackEvent struct {
 }
 
 func (s *service) sendCallback(ctx context.Context, r record) error {
-	var req paymentRequest
-	if err := json.Unmarshal(r.Request, &req); err != nil {
-		return err
-	}
 	body, err := json.Marshal(callbackEvent{r.Key, r.Request, r.Payment})
 	if err != nil {
 		return err
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, req.CallbackURL, bytes.NewReader(body))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, s.callbackURL, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("invalid callback URL: url=%q", req.CallbackURL)
+		return fmt.Errorf("invalid callback URL: url=%q", s.callbackURL)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	res, err := s.callbackClient.Do(httpReq)
 	if err != nil {
-		return fmt.Errorf("callback request failed: url=%q", req.CallbackURL)
+		return fmt.Errorf("callback request failed: url=%q", s.callbackURL)
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return fmt.Errorf("callback HTTP %d: url=%q", res.StatusCode, req.CallbackURL)
+		return fmt.Errorf("callback HTTP %d: url=%q", res.StatusCode, s.callbackURL)
 	}
 	return nil
 }

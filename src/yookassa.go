@@ -42,7 +42,7 @@ func httpClient() *http.Client {
 	return &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
-func (g *gateway) create(ctx context.Context, p paymentRequest, key string) ([]byte, error) {
+func (g *gateway) create(ctx context.Context, p paymentRequest, key, returnURL string) ([]byte, error) {
 	body := struct {
 		Amount struct {
 			Value    string `json:"value"`
@@ -59,7 +59,7 @@ func (g *gateway) create(ctx context.Context, p paymentRequest, key string) ([]b
 	body.Amount.Value = p.Amount
 	body.Amount.Currency = p.Currency
 	body.Confirmation.Type = "redirect"
-	body.Confirmation.ReturnURL = p.ReturnURL
+	body.Confirmation.ReturnURL = returnURL
 	body.Metadata = map[string]string{"idempotency_key": key}
 	raw, err := json.Marshal(body)
 	if err != nil {

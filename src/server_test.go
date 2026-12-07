@@ -23,6 +23,9 @@ func TestCreateAndCallback(t *testing.T) {
 		if json.NewDecoder(r.Body).Decode(&e) != nil || e.Key != "key" || !strings.Contains(string(e.Payment), `"extra":123`) {
 			t.Error("bad callback")
 		}
+		if strings.Contains(string(e.Request), "return_url") || strings.Contains(string(e.Request), "callback_url") {
+			t.Errorf("callback request includes configured URLs: %s", e.Request)
+		}
 		if cbCalls.Add(1) == 1 {
 			w.WriteHeader(500)
 			return
@@ -31,7 +34,8 @@ func TestCreateAndCallback(t *testing.T) {
 	}))
 	defer callback.Close()
 	s := newService(testStore(t), &gateway{upstream.URL, "shop", "secret", httpClient()})
-	raw := strings.Replace(sampleRequest, "http://app:8080/events", callback.URL, 1)
+	s.returnURL, s.callbackURL = "https://example.com", callback.URL
+	raw := sampleRequest
 	for _, code := range []int{201, 200} {
 		r := httptest.NewRequest("POST", "/payments", strings.NewReader(raw))
 		r.Header.Set("Idempotency-Key", "key")
@@ -53,6 +57,9 @@ func TestCreateAndCallback(t *testing.T) {
 		r, _, err := s.store.reserve(ctx, "key", canonical, time.Now())
 		if err != nil {
 			t.Fatal(err)
+		}
+		if strings.Contains(string(r.Request), "return_url") || strings.Contains(string(r.Request), "callback_url") {
+			t.Errorf("stored request includes configured URLs: %s", r.Request)
 		}
 		if r.Status == completed {
 			cancel()
