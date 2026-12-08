@@ -172,7 +172,7 @@ func (s *service) poll(ctx context.Context) error {
 func logPaymentStatus(key string, p paymentInfo) {
 	switch p.Status {
 	case "succeeded":
-		logger.Success("Payment succeeded: key=%s amount=%s %s", key, p.Amount.Value, p.Amount.Currency)
+		logger.Info("Payment succeeded: key=%s amount=%s %s", key, p.Amount.Value, p.Amount.Currency)
 	case "canceled":
 		logger.Info("Payment canceled: key=%s reason=%s", key, p.CancellationDetails.Reason)
 	}
