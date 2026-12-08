@@ -56,7 +56,7 @@ func run() error {
 	logger.Info("Starting %s (version=%s)", appName, version)
 	go func() { errCh <- svc.poll(ctx) }()
 	go func() { errCh <- svc.dispatch(ctx) }()
-	go func() { logger.Info("Listening on %s", listenAddr); errCh <- server.ListenAndServe() }()
+	go func() { errCh <- server.ListenAndServe() }()
 	var fatal error
 	remaining := 3
 	select {
@@ -88,7 +88,6 @@ func run() error {
 			return fmt.Errorf("shutdown timeout: %w", shutdownCtx.Err())
 		}
 	}
-	logger.Info("Stopped %s (version=%s)", appName, version)
 	return fatal
 }
 func main() {
