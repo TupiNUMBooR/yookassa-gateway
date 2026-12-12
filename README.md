@@ -35,54 +35,50 @@ sequenceDiagram
     A-->>G: 2xx
 ```
 
-## Использование
+## Локальный запуск
 
-Сервис поставляется в виде готового Docker-образа и не требует установки дополнительных зависимостей.
+Укажите ID магазина и секретный ключ в `.env`.
 
-Для запуска необходимы Docker и Docker Compose.
-[Инструкция по установке Docker](https://docs.docker.com/get-docker/).
+```dotenv
+YOOKASSA_SHOP_ID=your-shop-id
+YOOKASSA_SECRET_KEY=your-secret-key
+```
 
-Создайте файл `compose.yml`:
+```bash
+tools/run.sh
+```
+
+API доступен по адресу `http://127.0.0.1:17011`. Для просмотра колбэков запустите `bash tools/test-payment.sh`. Тестовый платёж создаётся с флагом `--send`.
+
+## В своём Docker Compose
 
 ```yaml
 services:
   yookassa-gateway:
     image: ghcr.io/tupinumboor/yookassa-gateway:latest
     restart: unless-stopped
-    env_file: .env
     environment:
+      YOOKASSA_SHOP_ID: ${YOOKASSA_SHOP_ID:?}
+      YOOKASSA_SECRET_KEY: ${YOOKASSA_SECRET_KEY:?}
       YOOKASSA_RETURN_URL: https://example.com/thanks
       YOOKASSA_CALLBACK_URL: http://app:8080/events/payment
+      DEBUG_LOGS: "false"
     volumes:
       - ./data:/data
-```
-
-Рядом создайте файл `.env`:
-
-```dotenv
-# Обязательные
-YOOKASSA_SHOP_ID=your-shop-id
-YOOKASSA_SECRET_KEY=your-secret-key
-
-# Необязательные (значения по умолчанию)
-DEBUG_LOGS=false
-YOOKASSA_API_URL=https://api.yookassa.ru/v3
 ```
 
 `YOOKASSA_RETURN_URL` — HTTPS-адрес возврата пользователя после оплаты.
 `YOOKASSA_CALLBACK_URL` — HTTP или HTTPS-адрес для результата платежа.
 После изменения настроек и перезапуска шлюз использует новые адреса для повторных запросов и ожидающих колбэков.
 
-Запустите сервис:
-
-```sh
-docker compose up -d
+```bash
+docker compose up -d yookassa-gateway
 ```
 
-API доступен по адресу `http://yookassa-gateway:8080` внутри сети Docker.
+Из той же сети Compose API доступен по адресу `http://yookassa-gateway:8080`.
 
-- API не имеет авторизации. Используйте только в доверенной сети.
-- `./data` содержит базу данных. Сохраняйте её при обновлениях и используйте один экземпляр сервиса на директорию.
+- API не имеет авторизации. Используйте его в доверенной сети.
+- `./data` содержит базу данных. Сохраняйте её при обновлениях и выделяйте каждому экземпляру свой каталог.
 
 ## API
 

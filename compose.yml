@@ -7,11 +7,12 @@ services:
         VERSION: ${VERSION:-dev}
     image: yookassa-gateway:${VERSION:-dev}
     restart: unless-stopped
-    env_file:
-      - .env
     environment:
+      YOOKASSA_SHOP_ID: ${YOOKASSA_SHOP_ID:?}
+      YOOKASSA_SECRET_KEY: ${YOOKASSA_SECRET_KEY:?}
       YOOKASSA_RETURN_URL: https://example.com
       YOOKASSA_CALLBACK_URL: http://host.docker.internal:17012
+      DEBUG_LOGS: ${DEBUG_LOGS:-false}
     volumes:
       - ./data:/data
     ports:
