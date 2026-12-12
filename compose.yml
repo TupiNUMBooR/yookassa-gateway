@@ -13,6 +13,7 @@ services:
       YOOKASSA_RETURN_URL: https://example.com
       YOOKASSA_CALLBACK_URL: http://host.docker.internal:17012
       DEBUG_LOGS: ${DEBUG_LOGS:-false}
+    user: "${USER_ID:-0}:${GROUP_ID:-0}"
     volumes:
       - ./data:/data
     ports:
